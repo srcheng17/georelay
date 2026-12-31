@@ -1,17 +1,12 @@
-# GeoRelay modified version and source / 修改版本与来源
+# GeoRelay source and changes / 来源与修改
 
-GeoRelay is a modified version maintained independently of the official TeslaMate project.
+GeoRelay now ships a standalone geocoding adapter. Run it with an unmodified upstream TeslaMate image. This project is an unofficial community tool and is not affiliated with, endorsed by, or supported by the official TeslaMate project.
 
-This project is an unofficial community tool and is not affiliated with, endorsed by, or supported by the official TeslaMate project.
+旧版 GeoRelay 曾分发修改过的 TeslaMate。保留原有 LICENSE、NOTICE 和 TRADEMARK.md。旧版源码可按其镜像 revision 从 Git 历史获取。独立适配器的修改记录见 [adapter/MODIFICATIONS.md](adapter/MODIFICATIONS.md)。
 
-GeoRelay 是个人维护的 TeslaMate 修改版本，不是官方 TeslaMate 发布，也不代表 TeslaMate、高德、百度或 Tesla。
+- 2026-12-31: Retired the patched application build. The adapter implements the Nominatim calls used by official TeslaMate and imports the paired deployment's address identities.
 
-- 官方来源：https://github.com/teslamate-org/teslamate
-- 固定源码版本以 `upstream.json` 为准；修改位于 `patches/` 和准备脚本，不存整份上游源码。
-- 本项目新增独立 `adapter/`、NOMINATIM_BASE_URL 补丁、检查与构建流程。
-- 上游 `LICENSE`、`NOTICE`、`TRADEMARK.md` 原样保留；原 Dockerfile 保留镜像中的 LICENSE/NOTICE。
-- 本仓库代码按 AGPL-3.0-or-later 提供。AMap、百度及 OSM 服务和返回数据仍受其各自条款约束，不随代码许可改变。
-- 修改版本的对应源码：本仓库 https://github.com/srcheng17/georelay ，结合固定官方 commit 与本仓库补丁可重建。镜像标签包含上游版本与本仓库完整 commit；发布流程携带源码/修改版本 OCI 标签。
+## Earlier paired versions
 
 Modification dates / 修改日期：
 
@@ -22,6 +17,6 @@ Modification dates / 修改日期：
 - 2026-10-03: Moved permanent local address identities, exact WGS84 coordinates and verified provider provenance into TeslaMate/PostgreSQL. Added versioned requests, disposable adapter caches, explicit fresh/legacy initialization and audited import. Historical IDs and drive/charge associations are preserved; image-only downgrade is insufficient after new IDs are allocated.
 - 2026-10-03: Added exact-source GitHub Release records for verified image pairs, upstream version change notes and release-only repair, with isolated trusted-main writing and completion gates.
 
-Corresponding Source: https://github.com/srcheng17/georelay. The image's `org.opencontainers.image.revision` identifies the exact commit: open `https://github.com/srcheng17/georelay/tree/<revision>`. That commit's `upstream.json`, `patches/`, `adapter/` and build scripts provide the fixed official source revision and changes needed to rebuild this version. The `org.opencontainers.image.source` label links to the source repository.
+Corresponding Source: https://github.com/srcheng17/georelay. The image's `org.opencontainers.image.revision` identifies the exact commit: open `https://github.com/srcheng17/georelay/tree/<revision>`. For historical paired images, the corresponding commit includes `upstream.json`, `patches/` and the build scripts. Standalone images use the `adapter/` directory. The `org.opencontainers.image.source` label links to the source repository.
 
 向其他使用者提供修改版本时，同时提供该版本对应源码的访问方式。公开镜像同时提供对应源码 commit；构建与发布不执行生产部署。

@@ -6,8 +6,8 @@
     "check": {
       "command": "git diff --check"
     },
-    "check-upstream": {
-      "command": "python3.13 scripts/check_release.py"
+    "check-adapter": {
+      "command": "docker build -t georelay-adapter:dev adapter && bash scripts/test_official.sh georelay-adapter:dev"
     }
   },
   "metadataGeneration": {

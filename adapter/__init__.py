@@ -1,1 +1,1 @@
-"""Private Nominatim-compatible AMap adapter."""
+"""Standalone Nominatim-compatible GeoRelay adapter."""

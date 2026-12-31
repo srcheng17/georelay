@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
-STAGES = {"beta_validation", "beta_jobs", "beta_index", "release_record", "merge_readiness", "branch_protection", "merge", "main_dispatch", "main_publication"}
+STAGES = {"adapter_release", "beta_validation", "beta_jobs", "beta_index", "release_record", "merge_readiness", "branch_protection", "merge", "main_dispatch", "main_publication"}
 
 
 class NoRedirect(HTTPRedirectHandler):
