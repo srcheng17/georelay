@@ -904,7 +904,7 @@ class AdapterTest(unittest.TestCase):
                         server.secret_env(name)
         with patch.dict(os.environ, {"ADAPTER_CACHE_DB": str(self.db_path), "GEOCODER_PROVIDER": "baidu", "MAINLAND_PROVIDER": "baidu",
                                     "BAIDU_AK_FILE": str(secret_file), "BAIDU_SK_FILE": str(secret_file), "AMAP_API_REGION": "global"}, clear=True), \
-                patch.object(sys, "argv", ["adapter.server"]), patch("adapter.server.Server") as http:
+                patch.object(sys, "argv", ["adapter.server"]), patch("adapter.server.Registry"), patch("adapter.server.Server") as http:
             server.main()
             configured = http.call_args.args[1]
             self.assertEqual((configured.provider, configured.mainland_provider, configured.amap_region), ("baidu", "baidu", "global"))

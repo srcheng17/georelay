@@ -5,6 +5,7 @@ BAIDU_AK and BAIDU_SK each support a mutually exclusive _FILE source.
 GEOCODER_PROVIDER defaults to auto; MAINLAND_PROVIDER defaults to amap.
 AMAP_API_REGION=mainland (default) or global selects the AMap API and datum.
 NOMINATIM_USER_AGENT must identify the operator for public OSM requests.
+Initialize ADAPTER_IDENTITY_DB explicitly with python -m adapter.identity init or import.
 ADAPTER_CACHE_DB defaults to /data/cache.sqlite3; legacy ADAPTER_DB is rejected. CACHE_TTL_SECONDS defaults to 86400,
 UPSTREAM_TIMEOUT_SECONDS to 8, and LOOKUP_TIMEOUT_SECONDS to 20. No retries.
 --backup DEST uses SQLite's online backup API; DEST must not already exist.
@@ -13,7 +14,6 @@ UPSTREAM_TIMEOUT_SECONDS to 8, and LOOKUP_TIMEOUT_SECONDS to 20. No retries.
 import argparse
 import concurrent.futures
 import contextlib
-from decimal import Decimal, InvalidOperation
 import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +31,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .identity import Registry, registry_path
+from .model import MAX_ID, MAX_IDS, AdapterError, coordinate, request_address, unique_object
+
 
 AMAP_URL = "https://restapi.amap.com/v3/geocode/regeo"
 AMAP_GLOBAL_URL = "https://sg-restapi.opnavi.com/v3/geocode/regeo"
@@ -41,37 +44,11 @@ MAINLAND_PROVINCES = frozenset("北京市 天津市 河北省 山西省 内蒙�
 SPECIAL_REGIONS = frozenset({"香港特别行政区", "澳门特别行政区", "台湾省", "香港", "澳门", "台湾"})
 CHINA_NAMES = frozenset({"中国", "中华人民共和国", "china"})
 MAX_BODY = 1024 * 1024
-MAX_IDS = 50  # TeslaMate batches localization requests in groups of 50.
-MAX_ID = 2**63 - 1
 MAX_REQUEST_BODY = 65536
 CACHE_CLEANUP_INTERVAL = 60
 CACHE_CLEANUP_LIMIT = 500
 RELINK_ENDPOINT = "/v1/osm-source/relink"
 APPLICATION_ENDPOINTS = {"/v1/reverse", "/v1/lookup", RELINK_ENDPOINT}
-
-
-class AdapterError(Exception):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
-
-
-def coordinate(value, limit):
-    """Canonical decimal text without float conversion or Decimal rounding."""
-    if not isinstance(value, str) or len(value) > 2050 or not re.fullmatch(
-        r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,4})?", value
-    ):
-        raise AdapterError(400, "Invalid coordinates")
-    try:
-        number = Decimal(value)
-        if not number.is_finite() or number.copy_abs() > limit or abs(number.as_tuple().exponent) > 1024 or len(number.as_tuple().digits) > 1024:
-            raise InvalidOperation
-    except InvalidOperation:
-        raise AdapterError(400, "Invalid coordinates") from None
-    if not number:
-        return "0"
-    value = format(number, "f")
-    return value.rstrip("0").rstrip(".") if "." in value else value
 
 
 def in_amap_bounds(lat, lon):
@@ -155,7 +132,7 @@ def upstream(provider, key, lat, lon, language, user_agent, timeout, osm_ids=Non
     """Wall-clock limit includes DNS, headers and complete response body."""
     try:
         result = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "--fetch"],
+            [sys.executable, "-m", "adapter.server", "--fetch"],
             input=json.dumps([provider, key, lat, lon, language, user_agent, timeout, osm_ids,
                               baidu_sk, amap_region]), capture_output=True,
             text=True, timeout=timeout, check=False,
@@ -218,7 +195,7 @@ def osm_address(payload):
     if "error" in payload or text(payload.get("display_name")) in {"", "Unable to geocode"} or not address:
         raise AdapterError(502, "Invalid upstream response")
     source_type, source_id = osm_identity(payload)
-    # Upstream identities are provenance only; PostgreSQL owns stable identity.
+    # Upstream identities are provenance only; the registry owns stable identity.
     return {
         "display_name": payload["display_name"],
         "name": text(payload.get("name")) or text(mapping(payload.get("namedetails")).get("name")),
@@ -316,36 +293,6 @@ def language_value(value):
     return value.strip().lower()
 
 
-def request_address(value, allow_positive=False):
-    if not isinstance(value, dict) or set(value) - {"osm_id", "osm_type", "lat", "lon", "context"}:
-        raise AdapterError(400, "Invalid address")
-    identity, kind = value.get("osm_id"), value.get("osm_type")
-    if type(identity) is not int or not 0 < abs(identity) <= MAX_ID or kind not in ("node", "way", "relation"):
-        raise AdapterError(400, "Invalid identity")
-    if identity > 0:
-        if not allow_positive:
-            raise AdapterError(422, "Unsupported identity")
-        # Historical positive identities cannot be treated as trusted OSM sources.
-        return None
-    if kind != "node":
-        raise AdapterError(422, "Unsupported identity")
-    if set(value) != {"osm_id", "osm_type", "lat", "lon", "context"}:
-        raise AdapterError(400, "Missing address context")
-    lat, lon = coordinate(value["lat"], 90), coordinate(value["lon"], 180)
-    if lat != value["lat"] or lon != value["lon"]:
-        raise AdapterError(400, "Coordinates must be canonical")
-    context = value["context"]
-    if (not isinstance(context, dict) or set(context) - {"source_osm_type", "source_osm_id", "outside_mainland"}
-            or type(context.get("outside_mainland")) is not bool):
-        raise AdapterError(400, "Invalid address context")
-    source_type, source_id = context.get("source_osm_type"), context.get("source_osm_id")
-    if "source_osm_type" in context or "source_osm_id" in context:
-        if (source_type not in ("node", "way", "relation") or type(source_id) is not int
-                or not 0 < source_id <= MAX_ID):
-            raise AdapterError(400, "Invalid source identity")
-    return {"osm_id": identity, "osm_type": "node", "lat": lat, "lon": lon, "context": dict(context)}
-
-
 def request_document(value, endpoint):
     field = "addresses" if endpoint == "/v1/lookup" else "address"
     required = {"version", field, "language"}
@@ -358,15 +305,6 @@ def request_document(value, endpoint):
         raise AdapterError(400, "Invalid provider")
     language = language_value(value["language"])
     return value[field], language, value.get("provider")
-
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise AdapterError(400, "Duplicate JSON field")
-        result[key] = value
-    return result
 
 
 def require_cache_schema(db):
@@ -727,25 +665,41 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(encoded)
 
-    def target(self):
-        if len(self.path) > 4096:
-            raise AdapterError(414, "Request is too long")
-        url = urllib.parse.urlsplit(self.path)
-        if url.path in {"/reverse", "/lookup"}:
-            raise AdapterError(409, "Application-owned protocol required")
-        if url.scheme or url.netloc or url.fragment or url.query:
-            raise AdapterError(400, "Invalid request target")
-        return url.path
+    def get_nominatim(self, target):
+        if self.server.registry is None:
+            raise AdapterError(409, "Identity storage required")
+        pairs = urllib.parse.parse_qsl(target.query, keep_blank_values=True,
+                                       strict_parsing=True, max_num_fields=16)
+        params = dict(pairs)
+        if len(params) != len(pairs) or params.get("format", "jsonv2") not in ("json", "jsonv2"):
+            raise AdapterError(400, "Invalid Nominatim query")
+        language = language_value(params.get("accept-language", self.headers.get("Accept-Language", "")))
+        if target.path == "/reverse":
+            return self.server.registry.reverse(self.server.adapter, params.get("lat"), params.get("lon"), language)
+        if "osm_ids" not in params:
+            raise AdapterError(400, "Missing osm_ids")
+        return self.server.registry.lookup(self.server.adapter, params["osm_ids"], language)
 
     def handle_request(self, post=False):
         try:
-            endpoint = self.target()
-            if not post:
+            if len(self.path) > 8192:
+                raise AdapterError(414, "Request is too long")
+            target = urllib.parse.urlsplit(self.path)
+            endpoint = target.path
+            nominatim = not post and endpoint in {"/reverse", "/lookup"}
+            if target.scheme or target.netloc or target.fragment or (target.query and not nominatim):
+                raise AdapterError(400, "Invalid request target")
+            if nominatim:
+                body = self.get_nominatim(target)
+            elif not post:
                 if endpoint in APPLICATION_ENDPOINTS:
                     raise AdapterError(409, "Application-owned protocol required")
                 if endpoint != "/health":
                     raise AdapterError(404, "Endpoint not found")
                 body = self.server.adapter.health()
+                if self.server.registry is not None:
+                    self.server.registry.health()
+                    body.update(storage="persistent-identities", nominatim=True)
             else:
                 if endpoint not in APPLICATION_ENDPOINTS:
                     raise AdapterError(404, "Endpoint not found")
@@ -796,7 +750,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, adapter):
+    def __init__(self, address, adapter, registry=None):
+        self.registry = registry
         self.adapter = adapter
         super().__init__(address, Handler)
 
@@ -854,7 +809,7 @@ def main():
                       number_env("LOOKUP_TIMEOUT_SECONDS", "20", 25), user_agent,
                       os.environ.get("GEOCODER_PROVIDER", "auto"), os.environ.get("MAINLAND_PROVIDER", "amap"),
                       baidu_ak, baidu_sk, os.environ.get("AMAP_API_REGION", "mainland"))
-    with Server(("0.0.0.0", 8080), adapter) as server:
+    with Server(("0.0.0.0", 8080), adapter, Registry(registry_path())) as server:
         server.serve_forever()
 
 
